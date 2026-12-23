@@ -55,6 +55,23 @@ func readingSessionDataURL(sessionURL string) (string, error) {
 	return target, nil
 }
 
+// publicationURL reads a requested publication as the literal name of a local file when
+// there is one, and otherwise as a URL. In a file name '%', '#', '?' and ':' are
+// ordinary characters; only names with one of them can be read both ways.
+func (s *Server) publicationURL(filename string) (url.URL, error) {
+	if strings.ContainsAny(filename, "%#?:") && s.remote.LocalDirectory != "" {
+		rel := strings.TrimPrefix(path.Clean(filename), "/")
+		if root, err := os.OpenRoot(s.remote.LocalDirectory); err == nil {
+			_, statErr := root.Stat(rel)
+			root.Close()
+			if statErr == nil {
+				return url.URLFromLiteralPath(rel)
+			}
+		}
+	}
+	return url.URLFromString(filename)
+}
+
 func (s *Server) getPublication(ctx context.Context) (*cache.CachedPublication, error) {
 	filename, ok := ctx.Value(auth.ContextPathKey).(string)
 	if !ok {
@@ -80,7 +97,7 @@ func (s *Server) getPublication(ctx context.Context) (*cache.CachedPublication, 
 			return nil, problems.BadRequest.Build().
 				Detail("non-session publication URLs are not allowed when bonding auth is enabled").Problem()
 		}
-		loc, err := url.URLFromString(filename)
+		loc, err := s.publicationURL(filename)
 		if err != nil {
 			return nil, problems.BadRequest.Build().Wrap(err).
 				Detail("failed creating URL from filepath").Problem()
@@ -472,7 +489,7 @@ func (s *Server) getAsset(w http.ResponseWriter, r *http.Request) {
 	defer cp.Release()
 
 	// Parse asset path from mux vars
-	href, err := url.URLFromDecodedPath(path.Clean(vars["asset"]))
+	href, err := url.URLFromLiteralPath(path.Clean(vars["asset"]))
 	if err != nil {
 		slog.Error("failed parsing asset path as URL", "error", err)
 		problems.Write(problems.BadRequest.Build().Wrap(err).Detail("failed parsing asset path as URL").Problem(), w, r)
