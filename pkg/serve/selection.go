@@ -116,7 +116,7 @@ func normalizeDirectorySelectionHREF(value string) (manifest.HREF, error) {
 	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || cleaned != decodedPath {
 		return manifest.HREF{}, fmt.Errorf("selection HREF %q contains invalid traversal", value)
 	}
-	canonical, err := url.URLFromDecodedPath(decodedPath)
+	canonical, err := url.URLFromLiteralPath(decodedPath)
 	if err != nil {
 		return manifest.HREF{}, fmt.Errorf("failed normalizing selection HREF %q: %w", value, err)
 	}
@@ -262,7 +262,8 @@ func validateSelectedDirectoryPublication(publication *pub.Publication, readingO
 		return errors.New("selection is not a directory comic-archive publication")
 	}
 	for index, link := range publication.Manifest.ReadingOrder {
-		if link.MediaType == nil || !link.MediaType.IsComicArchive() || link.Href.String() != readingOrder[index].String() {
+		if link.MediaType == nil || !link.MediaType.IsComicArchive() ||
+			link.URL(nil, nil).Path() != readingOrder[index].Resolve(nil, nil).Path() {
 			return errors.New("selection is not a directory comic-archive publication")
 		}
 	}

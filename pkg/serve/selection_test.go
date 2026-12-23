@@ -1,13 +1,16 @@
 package serve
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -104,6 +107,54 @@ func TestDirectorySelectionsIsolatePublicationsSharingOneDirectory(t *testing.T)
 	assert.NotEqual(t, a.Digest, b.Digest)
 	assert.Equal(t, []string{"A%20Chapter%201.cbz", "A%20Chapter%202.cbz"}, selectedReadingOrder(t, router, token, a))
 	assert.Equal(t, []string{"B%20Chapter%201.cbz", "B%20Chapter%202.cbz"}, selectedReadingOrder(t, router, token, b))
+}
+
+// In a file name '%', '#', '?' and ':' are ordinary characters.
+func TestLiteralFileNames(t *testing.T) {
+	root := t.TempDir()
+	router := NewServer(ServerConfig{}, Remote{LocalDirectory: root}).Routes()
+	get := func(path, resource string) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		token := base64.RawURLEncoding.EncodeToString([]byte(path))
+		router.ServeHTTP(recorder, loopbackRequest(http.MethodGet, "/webpub/"+token+"/"+resource, nil))
+		return recorder
+	}
+	for _, name := range []string{"Issue #12", "100%", "a%20b", "Why?", "Part 2: End", "Re:Zero", "It's(1)[a]!"} {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, os.Mkdir(filepath.Join(root, name), 0o755))
+			for _, file := range []string{name + ".cbz", "Next.cbz"} {
+				archive, err := os.Create(filepath.Join(root, name, file))
+				require.NoError(t, err)
+				writer := zip.NewWriter(archive)
+				entry, err := writer.Create(name + ".png")
+				require.NoError(t, err)
+				_, err = entry.Write([]byte("page"))
+				require.NoError(t, err)
+				require.NoError(t, writer.Close())
+				require.NoError(t, archive.Close())
+			}
+			escaped := strings.ReplaceAll(url.PathEscape(name), ":", "%3A")
+
+			body, err := json.Marshal(map[string]any{
+				"publication": map[string]string{"path": name},
+				"selection":   map[string]any{"version": 1, "readingOrder": []string{"Next.cbz", escaped + ".cbz"}},
+			})
+			require.NoError(t, err)
+			registration := httptest.NewRecorder()
+			router.ServeHTTP(registration, loopbackRequest(http.MethodPost, "/_readium/directory-selections", body))
+			assert.Equal(t, http.StatusCreated, registration.Code, registration.Body.String())
+
+			chapter := name + "/" + name + ".cbz"
+			require.Equal(t, http.StatusOK, get(chapter, "manifest.json").Code)
+			page := get(chapter, escaped+".png")
+			assert.Equal(t, http.StatusOK, page.Code)
+			assert.Equal(t, "page", page.Body.String())
+		})
+	}
+
+	// The percent-encoded spelling of a path still works.
+	assert.Equal(t, http.StatusOK, get("Issue%20%2312/Next.cbz", "manifest.json").Code)
+	assert.NotEqual(t, http.StatusOK, get("../Issue #12/Next.cbz", "manifest.json").Code)
 }
 
 func TestDirectorySelectionRegistrationValidatesAndDeletesHandles(t *testing.T) {
