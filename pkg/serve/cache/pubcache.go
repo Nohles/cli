@@ -19,6 +19,9 @@ type CachedPublication struct {
 	rightsService    session.RightsService
 	Mu               sync.RWMutex
 
+	positionsMu   sync.Mutex
+	positionsJSON []byte
+
 	// refcounting so the underlying publication (and its archive/file
 	// handles) is never closed while a request is still streaming from it.
 	// The cache signals eviction via OnEvict; the actual Close happens only
@@ -50,6 +53,7 @@ func EncapsulatePublication(p *pub.Publication, doc *session.ReadingSessionDocum
 func (cp *CachedPublication) RefreshSession(doc *session.ReadingSessionDocument) {
 	cp.Mu.Lock()
 	defer cp.Mu.Unlock()
+	cp.positionsJSON = nil
 	cp.manifestResponse = nil
 	cp.Session = doc
 	cp.CachedAt = time.Now()
