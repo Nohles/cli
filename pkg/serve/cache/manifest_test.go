@@ -14,10 +14,18 @@ import (
 
 func testPublication(t *testing.T) *CachedPublication {
 	t.Helper()
+	return testPublicationWithTitle(t, "Original")
+}
+
+func testPublicationWithTitle(t *testing.T, title string) *CachedPublication {
+	t.Helper()
+	encoded, err := json.Marshal(title)
+	require.NoError(t, err)
 	p := &pub.Publication{}
-	require.NoError(t, json.Unmarshal([]byte(`{"metadata":{"title":"Original"},"readingOrder":[]}`), &p.Manifest))
+	require.NoError(t, json.Unmarshal([]byte(`{"metadata":{"title":`+string(encoded)+`},"readingOrder":[]}`), &p.Manifest))
 	return EncapsulatePublication(p, nil, false)
 }
+
 func manifestURL(t *testing.T, s string) url.AbsoluteURL {
 	t.Helper()
 	u, err := url.AbsoluteURLFromString(s)
@@ -56,8 +64,7 @@ func TestManifestCacheBoundedWithLargeDataAndManyHosts(t *testing.T) {
 		require.NoError(t, err)
 		require.LessOrEqual(t, len(cp.manifestResponse.key)+len(cp.manifestResponse.response.Data), maxManifestCacheBytes)
 	}
-	huge := testPublication(t)
-	require.NoError(t, json.Unmarshal([]byte(`{"metadata":{"title":"`+strings.Repeat("x", maxManifestCacheBytes)+`"},"readingOrder":[]}`), &huge.Publication.Manifest))
+	huge := testPublicationWithTitle(t, strings.Repeat("x", maxManifestCacheBytes))
 	response, err := huge.MarshalManifest(manifestURL(t, "http://test/manifest.json"), "")
 	require.NoError(t, err)
 	require.Greater(t, len(response.Data), maxManifestCacheBytes)
@@ -88,4 +95,33 @@ func TestManifestCacheConcurrentRefresh(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func TestManifestCacheByteLimit(t *testing.T) {
+	const limit = 256 << 10
+	const indent = "  "
+	u := manifestURL(t, "http://test/manifest.json")
+	keyBytes := len(u.String()) + 1 + len(indent)
+	// Pad the title with ASCII to reach the exact combined key and body limit.
+	sample, err := testPublication(t).MarshalManifest(u, indent)
+	require.NoError(t, err)
+	padding := limit - keyBytes - len(sample.Data)
+	title := "Original" + strings.Repeat("x", padding)
+	cp := testPublicationWithTitle(t, title)
+	first, err := cp.MarshalManifest(u, indent)
+	require.NoError(t, err)
+	require.Equal(t, limit, keyBytes+len(first.Data))
+	hit, err := cp.MarshalManifest(u, indent)
+	require.NoError(t, err)
+	require.Same(t, first, hit)
+	require.LessOrEqual(t, keyBytes+cap(hit.Data), limit)
+
+	cp.RefreshSession(nil)
+	require.Nil(t, cp.manifestResponse)
+
+	over := testPublicationWithTitle(t, title+"x")
+	response, err := over.MarshalManifest(u, indent)
+	require.NoError(t, err)
+	require.Equal(t, limit+1, keyBytes+len(response.Data))
+	require.Nil(t, over.manifestResponse)
 }
