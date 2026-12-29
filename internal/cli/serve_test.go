@@ -153,3 +153,18 @@ func writeTestCBZ(t *testing.T, filePath string) {
 		t.Fatalf("failed writing test image entry: %v", err)
 	}
 }
+
+func TestAudioParsingCacheBlockSize(t *testing.T) {
+	flag := serveCmd.Flags().Lookup("audio-parsing-cache-block-size")
+	if flag.DefValue != "0" {
+		t.Fatalf("expected toolkit default, got %s", flag.DefValue)
+	}
+	original := audioParsingCacheBlockSize
+	t.Cleanup(func() { audioParsingCacheBlockSize = original })
+	if err := flag.Value.Set("262144"); err != nil {
+		t.Fatal(err)
+	}
+	if audioParsingCacheBlockSize != 256<<10 {
+		t.Fatalf("explicit block size = %d", audioParsingCacheBlockSize)
+	}
+}

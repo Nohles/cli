@@ -42,7 +42,7 @@ func BenchmarkServing(b *testing.B) {
 	dir, files := performanceLibrary(b)
 	for _, file := range files {
 		b.Run(file, func(b *testing.B) {
-			s := NewServer(ServerConfig{ImageDimensionProbeWorkers: 4, AudioEmbeddedChapters: true, AudioParsingConcurrency: 8, AudioParsingCacheBlockSize: 256 << 10, AudioParsingCacheRetain: true}, Remote{LocalDirectory: dir})
+			s := NewServer(ServerConfig{ImageDimensionProbeWorkers: 4, AudioEmbeddedChapters: true, AudioParsingConcurrency: 8, AudioParsingCacheRetain: true}, Remote{LocalDirectory: dir})
 			router := s.Routes()
 			base := "/webpub/" + base64.RawURLEncoding.EncodeToString([]byte(file))
 			req := httptest.NewRequest("GET", base+"/manifest.json", nil)
@@ -102,7 +102,7 @@ func BenchmarkPublicationCache(b *testing.B) {
 	dir, files := performanceLibrary(b)
 	for _, file := range files {
 		b.Run(file, func(b *testing.B) {
-			s := NewServer(ServerConfig{ImageDimensionProbeWorkers: 4, AudioEmbeddedChapters: true, AudioParsingConcurrency: 8, AudioParsingCacheBlockSize: 256 << 10, AudioParsingCacheRetain: true}, Remote{LocalDirectory: dir})
+			s := NewServer(ServerConfig{ImageDimensionProbeWorkers: 4, AudioEmbeddedChapters: true, AudioParsingConcurrency: 8, AudioParsingCacheRetain: true}, Remote{LocalDirectory: dir})
 			ctx := authContext(file)
 			u, err := url.AbsoluteURLFromString("file:///" + file)
 			require.NoError(b, err)
