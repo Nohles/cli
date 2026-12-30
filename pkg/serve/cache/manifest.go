@@ -12,9 +12,9 @@ import (
 )
 
 // Only one self-URL/indent variant is retained per publication. The combined
-// key+body cap bounds this cache to about 1.25 MiB across ten publications, and
+// key+body cap bounds this cache to about 2.5 MiB across ten publications, and
 // prevents arbitrary Host/token variants or very large manifests growing RAM.
-const maxManifestCacheBytes = 128 << 10
+const maxManifestCacheBytes = 256 << 10
 
 // ManifestResponse is immutable after creation; callers must not mutate Data.
 // A response remains valid for in-flight readers after a session refresh.
@@ -67,6 +67,12 @@ func (cp *CachedPublication) MarshalManifest(selfURL url.AbsoluteURL, indent str
 	}
 	response := &ManifestResponse{Data: data, ETag: `"` + strconv.FormatUint(xxh3.Hash(data), 36) + `"`, ContentType: mime.String() + "; charset=utf-8", CachedAt: cp.CachedAt}
 	if len(key)+len(data) <= maxManifestCacheBytes {
+		// MarshalIndent can reserve much more than the encoded length. Copy
+		// only when keeping that backing array would exceed the budget.
+		if len(key)+cap(data) > maxManifestCacheBytes {
+			response.Data = make([]byte, len(data))
+			copy(response.Data, data)
+		}
 		cp.manifestResponse = &manifestResponseCache{key: key, response: response}
 	}
 	return response, nil
