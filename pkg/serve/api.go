@@ -512,13 +512,25 @@ func (s *Server) getAsset(w http.ResponseWriter, r *http.Request) {
 	if finalLink.Href.IsTemplated() {
 		finalLink.Href = manifest.NewHREF(finalLink.URL(nil, convertURLValuesToMap(r.URL.Query())))
 	}
-	res := cp.Publication.Get(r.Context(), finalLink)
+	canonical := vars["asset"] == "~readium/positions.json" && r.URL.RawQuery == "" && !r.URL.ForceQuery
+	res, generate := cp.AssetResourceLocked(r.Context(), finalLink, canonical)
 	cp.Mu.RUnlock()
 	remote := cp.Remote
+	var rerr *fetcher.ResourceError
+	if generate != nil {
+		// Slow for large books, so only after Mu is released.
+		res, rerr = generate()
+	}
 	defer res.Close()
+	if generate != nil && rerr != nil && r.Context().Err() != nil {
+		return // The client left before its positions were generated.
+	}
 
 	// Get asset length in bytes
-	l, rerr := res.Length(r.Context())
+	var l int64
+	if rerr == nil {
+		l, rerr = res.Length(r.Context())
+	}
 	if rerr != nil {
 		slog.Error("failed reading asset length", "error", rerr)
 		problems.Write(problems.FromResourceError(rerr), w, r)
