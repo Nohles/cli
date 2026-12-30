@@ -11,10 +11,22 @@ import (
 
 const maxPositionsBytes = 256 << 10
 
+// positionsCache holds the generated JSON for one state of a publication. A
+// session refresh replaces the whole value, so a generation that started before
+// it can only fill the discarded one. Fields are guarded by positionsMu.
+type positionsCache struct {
+	data      []byte
+	oversized bool
+}
+
 // AssetResourceLocked requires Mu for reading. Always resolve the resource
 // normally, including on hits. Only the EPUB service's lazy JSON is reusable.
-func (cp *CachedPublication) AssetResourceLocked(ctx context.Context, link manifest.Link, canonical bool) (fetcher.Resource, *fetcher.ResourceError) {
-	res := cp.Publication.Get(ctx, link)
+//
+// A non-nil generate means the resource is generated positions: the caller must
+// call it after releasing Mu and use its resource instead. The publication must
+// stay retained until then.
+func (cp *CachedPublication) AssetResourceLocked(ctx context.Context, link manifest.Link, canonical bool) (res fetcher.Resource, generate func() (fetcher.Resource, *fetcher.ResourceError)) {
+	res = cp.Publication.Get(ctx, link)
 	generated, ok := res.(*fetcher.BytesResource)
 	if !ok || cp.Remote || cp.Session != nil || generated.Link().MediaType != pub.PositionsLink.MediaType ||
 		generated.Link().Href.String() != pub.PositionsLink.Href.String() {
@@ -26,23 +38,42 @@ func (cp *CachedPublication) AssetResourceLocked(ctx context.Context, link manif
 	}
 	reusable := canonical && link.MediaType == pub.PositionsLink.MediaType &&
 		link.Href.String() == pub.PositionsLink.Href.String()
-	return cp.positionsResource(ctx, generated, reusable)
+	stored := cp.positions
+	return res, func() (fetcher.Resource, *fetcher.ResourceError) {
+		return cp.generatePositions(ctx, stored, generated, reusable)
+	}
 }
 
-func (cp *CachedPublication) positionsResource(ctx context.Context, generated *fetcher.BytesResource, reusable bool) (fetcher.Resource, *fetcher.ResourceError) {
+func (cp *CachedPublication) generatePositions(ctx context.Context, stored *positionsCache, generated *fetcher.BytesResource, reusable bool) (fetcher.Resource, *fetcher.ResourceError) {
 	// The toolkit initializes its grouped locators lazily without locking.
 	// Serialize that work even for aliases, but never hold a lock during I/O
 	// to the client. Each response needs its own mutable BytesResource.
 	cp.positionsMu.Lock()
+	if err := ctx.Err(); err != nil {
+		// The client left while this request was queued.
+		cp.positionsMu.Unlock()
+		return generated, fetcher.Other(err)
+	}
+	if stored.oversized {
+		// Never stored, and the lazy state is ready: no reason to queue.
+		cp.positionsMu.Unlock()
+		_, err := generated.Read(ctx, 0, 0)
+		return generated, err
+	}
 	defer cp.positionsMu.Unlock()
-	if data := cp.positionsJSON; reusable && data != nil {
+	if data := stored.data; reusable && data != nil {
 		generated.Close()
 		return fetcher.NewBytesResource(pub.PositionsLink, func() []byte { return data }), nil
 	}
 	data, err := generated.Read(ctx, 0, 0)
-	if reusable && err == nil && ctx.Err() == nil && len(data) <= maxPositionsBytes {
-		cp.positionsJSON = make([]byte, len(data))
-		copy(cp.positionsJSON, data)
+	if err != nil {
+		return generated, err
 	}
-	return generated, err
+	if len(data) > maxPositionsBytes {
+		stored.oversized = true
+	} else if reusable && ctx.Err() == nil {
+		stored.data = make([]byte, len(data))
+		copy(stored.data, data)
+	}
+	return generated, nil
 }

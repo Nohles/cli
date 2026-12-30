@@ -19,8 +19,10 @@ type CachedPublication struct {
 	rightsService    session.RightsService
 	Mu               sync.RWMutex
 
-	positionsMu   sync.Mutex
-	positionsJSON []byte
+	// positions is replaced, never cleared, under Mu; its contents are guarded
+	// by positionsMu, which must not be acquired while holding Mu.
+	positions   *positionsCache
+	positionsMu sync.Mutex
 
 	// refcounting so the underlying publication (and its archive/file
 	// handles) is never closed while a request is still streaming from it.
@@ -39,6 +41,7 @@ func EncapsulatePublication(p *pub.Publication, doc *session.ReadingSessionDocum
 		Session:     doc,
 		Remote:      remote,
 		CachedAt:    time.Now(),
+		positions:   &positionsCache{},
 	}
 	if doc != nil {
 		cp.rightsService = doc.RightsService()
@@ -53,7 +56,7 @@ func EncapsulatePublication(p *pub.Publication, doc *session.ReadingSessionDocum
 func (cp *CachedPublication) RefreshSession(doc *session.ReadingSessionDocument) {
 	cp.Mu.Lock()
 	defer cp.Mu.Unlock()
-	cp.positionsJSON = nil
+	cp.positions = &positionsCache{}
 	cp.manifestResponse = nil
 	cp.Session = doc
 	cp.CachedAt = time.Now()

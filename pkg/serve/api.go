@@ -513,10 +513,18 @@ func (s *Server) getAsset(w http.ResponseWriter, r *http.Request) {
 		finalLink.Href = manifest.NewHREF(finalLink.URL(nil, convertURLValuesToMap(r.URL.Query())))
 	}
 	canonical := vars["asset"] == "~readium/positions.json" && r.URL.RawQuery == "" && !r.URL.ForceQuery
-	res, rerr := cp.AssetResourceLocked(r.Context(), finalLink, canonical)
+	res, generate := cp.AssetResourceLocked(r.Context(), finalLink, canonical)
 	cp.Mu.RUnlock()
 	remote := cp.Remote
+	var rerr *fetcher.ResourceError
+	if generate != nil {
+		// Slow for large books, so only after Mu is released.
+		res, rerr = generate()
+	}
 	defer res.Close()
+	if generate != nil && rerr != nil && r.Context().Err() != nil {
+		return // The client left before its positions were generated.
+	}
 
 	// Get asset length in bytes
 	var l int64
