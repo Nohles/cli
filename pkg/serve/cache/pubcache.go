@@ -16,6 +16,7 @@ type CachedPublication struct {
 	CachedAt time.Time
 
 	manifestResponse *manifestResponseCache
+	assets           assetIndex
 	rightsService    session.RightsService
 	Mu               sync.RWMutex
 
@@ -51,6 +52,7 @@ func (cp *CachedPublication) RefreshSession(doc *session.ReadingSessionDocument)
 	cp.Mu.Lock()
 	defer cp.Mu.Unlock()
 	cp.manifestResponse = nil
+	cp.assets = assetIndex{}
 	cp.Session = doc
 	cp.CachedAt = time.Now()
 	if doc == nil {

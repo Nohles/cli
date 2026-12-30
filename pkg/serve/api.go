@@ -502,7 +502,7 @@ func (s *Server) getAsset(w http.ResponseWriter, r *http.Request) {
 	// Resolve the link and acquire a resource handle under the read lock,
 	// so a concurrent RefreshSession cannot mutate the manifest mid-lookup.
 	cp.Mu.RLock()
-	link := cp.Publication.LinkWithHref(href)
+	link := cp.AssetLinkLocked(href)
 	if link == nil {
 		cp.Mu.RUnlock()
 		problems.Write(problems.NotFound.Build().Detailf("asset %q not found in publication", href.String()).Problem(), w, r)
